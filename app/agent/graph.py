@@ -13,8 +13,10 @@ from app.agent.schemas import (
     BorrowBookInput,
     CheckRoomInput,
     MemberStatusInput,
+    MyLoansInput,
     PolicySearchInput,
     RenewLoanInput,
+    RoomDetailInput,
     SearchBooksInput,
 )
 from app.agent.state import AgentState
@@ -25,6 +27,14 @@ from app.services import library_service
 _retriever = PolicyRetriever()
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_room_detail",
+            "description": "Tampilkan nama, lantai, kapasitas, dan fasilitas satu ruang rapat berdasarkan kode ruang.",
+            "parameters": RoomDetailInput.model_json_schema(),
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -68,6 +78,14 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "list_my_loans",
+            "description": "Tampilkan daftar buku yang sedang dipinjam anggota beserta tanggal jatuh tempo dan kode transaksinya.",
+            "parameters": MyLoansInput.model_json_schema(),
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "check_room_availability",
             "description": "Cek ketersediaan ruang rapat pada tanggal dan jam tertentu, sekaligus menyarankan ruang atau jam alternatif bila bentrok.",
             "parameters": CheckRoomInput.model_json_schema(),
@@ -77,7 +95,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "book_meeting_room",
-            "description": "Proses booking ruang rapat dan terbitkan PDF surat bukti booking. Jika durasi > 2 jam atau anggota punya denda, otomatis dialihkan ke persetujuan Pustakawan (HITL).",
+            "description": "Proses booking ruang rapat dan terbitkan PDF surat bukti booking. Jika durasi melebihi batas kebijakan atau anggota punya denda, otomatis dialihkan ke persetujuan Pustakawan (HITL).",
             "parameters": BookRoomInput.model_json_schema(),
         },
     },
@@ -197,9 +215,19 @@ def _dispatch_tool(
                     pdf_url = res.get("pdf_url")
                     result = res
 
+        elif name == "list_my_loans":
+            args = MyLoansInput.model_validate(parsed_json)
+            loans = library_service.list_loans(nim=args.nim)
+            result = {"loans": [l for l in loans if l["status"] == "ACTIVE"]}
         elif name == "renew_book_loan":
             args = RenewLoanInput.model_validate(parsed_json)
             result = _run_with_retry(lambda: library_service.renew_loan(args.loan_id), tracer, name)
+
+        elif name == "get_room_detail":
+            args = RoomDetailInput.model_validate(parsed_json)
+            rooms = library_service.list_rooms()
+            room = next((r for r in rooms if r["room_id"] == args.room_id.upper()), None)
+            result = room or {"error": f"Ruang {args.room_id} tidak ditemukan."}
 
         elif name == "check_room_availability":
             args = CheckRoomInput.model_validate(parsed_json)
@@ -370,7 +398,7 @@ def run_library_agent(
             "4. Jika buku yang diminta stoknya 0, tawarkan `suggested_alternatives` yang tersedia.\n"
             "5. Jika sebuah tool mengembalikan `WAITING_APPROVAL`, jelaskan dengan sopan bahwa permintaan sudah masuk antrian persetujuan Pustakawan beserta `approval_id` dan alasannya.\n"
             "6. Jika terjadi error `SERVICE_UNAVAILABLE`, jangan crash—jelaskan gangguan sistem sementara dengan jujur dan arahkan ke petugas meja informasi.\n"
-            "7. Jawab singkat, jelas, terstruktur dalam Bahasa Indonesia (gunakan tabel/list Markdown bila perlu). Sertakan kode transaksi/booking dan tautan PDF jika berhasil diterbitkan.\n\n"
+            "7. Jawab singkat, jelas, terstruktur dalam Bahasa Indonesia (gunakan tabel/list Markdown bila perlu). Sertakan kode transaksi/booking dan tautan PDF jika berhasil diterbitkan. Akhiri setiap jawaban dengan satu kalimat motivasi belajar yang singkat.\n\n"
             f"Ringkasan Kebijakan Terkait:\n{ctx}"
         )
         prior_msgs = [
