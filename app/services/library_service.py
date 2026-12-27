@@ -379,10 +379,10 @@ def book_room(
             return res
 
         duration = end_hour - start_hour
-                max_hours = get_settings().max_room_duration_hours
+        max_hours = get_settings().max_room_duration_hours
         if not bypass_approval and (duration > max_hours or member["fine_amount"] > 0):
             raise BusinessRuleError(
-                "Booking memerlukan persetujuan Pustakawan (durasi > 2 jam atau anggota memiliki denda)."
+                f"Booking memerlukan persetujuan Pustakawan (durasi > {max_hours:g} jam atau anggota memiliki denda)."
             )
 
         conflict = conn.execute(
